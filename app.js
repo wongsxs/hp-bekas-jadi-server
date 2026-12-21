@@ -1,8 +1,10 @@
 /**
  * YuuDev Control Panel (Pterodactyl-Style) — Node.js Server untuk HP Bekas (Termux + PM2 + Cloudflare Tunnel).
  * Zero external dependencies — langsung jalan dengan `node app.js` atau `pm2 start app.js`.
+ * Watermark: POWERED BY YuuDev | FB: Tri Wahyudi
  */
 
+const { execFile } = require("node:child_process");
 const fs = require("node:fs");
 const http = require("node:http");
 const os = require("node:os");
@@ -13,10 +15,52 @@ const STARTED_AT = new Date();
 let totalRequests = 0;
 const accessLogs = [];
 
+let cachedPm2 = [
+  {
+    name: "hp-server",
+    status: "online",
+    mode: "standalone",
+    pid: process.pid,
+    cpu: 0,
+    memMB: Math.round(process.memoryUsage().rss / 1048576),
+    restarts: 0,
+  },
+];
+
+function refreshPm2Cache() {
+  const bin = process.platform === "win32" ? "pm2.cmd" : "pm2";
+  try {
+    execFile(bin, ["jlist"], { timeout: 2500 }, (err, stdout) => {
+      if (err || !stdout) return;
+      try {
+        const list = JSON.parse(stdout);
+        if (Array.isArray(list) && list.length > 0) {
+          cachedPm2 = list.map((p) => ({
+            name: p.name || "app",
+            status: (p.pm2_env && p.pm2_env.status) || "unknown",
+            mode: (p.pm2_env && p.pm2_env.exec_mode) || "fork",
+            pid: p.pid || 0,
+            cpu: p.monit ? p.monit.cpu : 0,
+            memMB: p.monit ? Math.round(p.monit.memory / 1048576) : 0,
+            restarts: (p.pm2_env && p.pm2_env.restart_time) || 0,
+          }));
+        }
+      } catch {
+        // Keep last valid snapshot when PM2 output is non-JSON
+      }
+    });
+  } catch {
+    // Ignore when PM2 CLI is unavailable
+  }
+}
+
+refreshPm2Cache();
+setInterval(refreshPm2Cache, 5000).unref();
+
 const BANNER_LINES = [
   "╔══════════════════════════════════════════════════════════════╗",
-  "║   ⚡ YuuDev CONTROL PANEL • PTERODACTYL-STYLE EDITION        ║",
-  "║   🚀 POWERED BY YuuDev (Termux + PM2 + Cloudflare Tunnel)    ║",
+  "║   ⚡ YuuDev CONTROL PANEL • PTERODACTYL-STYLE MONITOR        ║",
+  "║   🚀 POWERED BY YuuDev   |   📘 FB : Tri Wahyudi             ║",
   "╠══════════════════════════════════════════════════════════════╣",
   `║   URL Lokal  : http://localhost:${String(PORT).padEnd(28)} ║`,
   `║   OS / Arch  : ${(os.platform() + " (" + os.arch() + ")").padEnd(44)} ║`,
@@ -74,11 +118,11 @@ function getStats() {
   const ramPct = totalMB > 0 ? Math.round((usedMB / totalMB) * 100) : 0;
   const load = os.loadavg ? os.loadavg()[0] : 0;
   const cores = os.cpus().length || 1;
-  // Estimate lightweight CPU activity % bounded cleanly 1..100 for gauge visibility
   const cpuPct = Math.min(100, Math.max(2, Math.round((load / cores) * 100) || (totalRequests % 7) + 4));
   const cpuModel = (os.cpus()[0] && os.cpus()[0].model) || "ARMv8 / x64 Processor";
   return {
     poweredBy: "YuuDev",
+    watermarkFb: "Tri Wahyudi",
     status: "Running",
     uptimeSeconds: Math.floor(process.uptime()),
     uptimeFormatted: formatUptime(process.uptime()),
@@ -96,9 +140,10 @@ function getStats() {
     port: PORT,
     totalRequests,
     startedAt: STARTED_AT.toISOString(),
-    logs: accessLogs.slice(0, 12),
+    logs: accessLogs.slice(0, 14),
     files: getSafeFiles(),
     interfaces: getInterfaces(),
+    pm2: cachedPm2,
   };
 }
 
@@ -115,7 +160,7 @@ function pushLog(req) {
   const line = `[${now}] ${req.method} ${req.url} • 200 OK • ${cleanIp}`;
   accessLogs.unshift(line);
   if (accessLogs.length > 20) accessLogs.pop();
-  console.log(`\x1b[36m[YuuDev Daemon]\x1b[0m ${line}`);
+  console.log(`\x1b[36m[YuuDev | FB: Tri Wahyudi]\x1b[0m ${line}`);
 }
 
 const server = http.createServer((req, res) => {
@@ -135,7 +180,7 @@ const server = http.createServer((req, res) => {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>YuuDev | Server Control Panel</title>
+  <title>YuuDev Panel | FB: Tri Wahyudi</title>
   <style>
     :root {
       color-scheme: dark;
@@ -148,11 +193,8 @@ const server = http.createServer((req, res) => {
       --text: #e2e8f0;
       --muted: #8b9bb4;
       --indigo: #3b82f6;
-      --indigo-soft: rgba(59, 130, 246, 0.16);
       --cyan: #38bdf8;
       --emerald: #10b981;
-      --amber: #f59e0b;
-      --rose: #ef4444;
       scrollbar-color: #334155 #0d1117;
     }
     * { box-sizing: border-box; }
@@ -165,16 +207,16 @@ const server = http.createServer((req, res) => {
       display: flex;
       flex-direction: column;
     }
-    /* Top Navbar (Pterodactyl style) */
     .navbar {
-      height: 58px;
+      min-height: 58px;
       background: var(--bg-nav);
       border-bottom: 1px solid var(--border);
-      padding: 0 20px;
+      padding: 8px 20px;
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
+      gap: 10px;
       position: sticky;
       top: 0;
       z-index: 20;
@@ -208,12 +250,27 @@ const server = http.createServer((req, res) => {
       text-overflow: ellipsis;
     }
     .crumb b { color: var(--text); font-weight: 600; }
-    .nav-right { display: flex; align-items: center; gap: 10px; }
+    @media (max-width: 680px) { .crumb { display: none; } }
+
+    .nav-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .wm-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 8px;
+      background: rgba(16, 185, 129, .14);
+      border: 1px solid rgba(16, 185, 129, .45);
+      font-size: 12px;
+      font-weight: 700;
+      color: #a7f3d0;
+      white-space: nowrap;
+    }
     .powered-pill {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      padding: 5px 12px;
+      padding: 5px 11px;
       border-radius: 8px;
       background: rgba(59, 130, 246, .14);
       border: 1px solid rgba(56, 189, 248, .45);
@@ -225,7 +282,6 @@ const server = http.createServer((req, res) => {
     }
     .powered-pill b { color: var(--cyan); }
 
-    /* Subnav / Tabs Bar (Pterodactyl Server Sub-navigation) */
     .subnav-wrap {
       background: #101620;
       border-bottom: 1px solid var(--border);
@@ -255,9 +311,7 @@ const server = http.createServer((req, res) => {
       transition: color .15s ease;
     }
     [role="tab"]:hover { color: var(--text); }
-    [role="tab"][aria-selected="true"] {
-      color: #fff;
-    }
+    [role="tab"][aria-selected="true"] { color: #fff; }
     [role="tab"][aria-selected="true"]::after {
       content: "";
       position: absolute;
@@ -265,7 +319,6 @@ const server = http.createServer((req, res) => {
       border-block-end: 2.5px solid var(--cyan);
     }
 
-    /* Main Layout */
     .container {
       width: 100%;
       max-width: 1280px;
@@ -290,6 +343,7 @@ const server = http.createServer((req, res) => {
       display: flex;
       align-items: center;
       gap: 10px;
+      flex-wrap: wrap;
     }
     .status-badge {
       display: inline-flex;
@@ -311,25 +365,27 @@ const server = http.createServer((req, res) => {
       box-shadow: 0 0 8px var(--emerald);
     }
     .server-sub { font-size: 13px; color: var(--muted); }
-    .power-group { display: flex; gap: 8px; flex-wrap: wrap; }
+    .action-group { display: flex; gap: 8px; flex-wrap: wrap; }
     .btn {
-      border: 0;
+      border: 1px solid transparent;
       border-radius: 7px;
-      padding: 9px 15px;
+      padding: 9px 14px;
       font: inherit;
       font-size: 13px;
       font-weight: 700;
       color: #fff;
       cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
       transition: filter .15s ease, transform .1s ease;
     }
-    .btn:hover { filter: brightness(1.1); }
+    .btn:hover { filter: brightness(1.12); }
     .btn:active { transform: translateY(1px); }
-    .btn-start { background: #2563eb; }
-    .btn-restart { background: #475569; }
-    .btn-stop { background: #dc2626; }
+    .btn-primary { background: #2563eb; }
+    .btn-emerald { background: #059669; }
+    .btn-slate { background: #1e293b; border-color: #334155; color: #e2e8f0; }
 
-    /* Pterodactyl Console Grid: 70% Terminal / 30% Resource Cards */
     .console-grid {
       display: grid;
       grid-template-columns: minmax(0, 1fr) 330px;
@@ -340,7 +396,6 @@ const server = http.createServer((req, res) => {
       .console-grid { grid-template-columns: 1fr; }
     }
 
-    /* Terminal Box */
     .terminal-card {
       background: var(--bg-term);
       border: 1px solid var(--border);
@@ -349,7 +404,7 @@ const server = http.createServer((req, res) => {
       box-shadow: 0 12px 32px rgba(0, 0, 0, .45);
     }
     .terminal-output {
-      height: 430px;
+      height: 435px;
       overflow-y: auto;
       padding: 14px 16px;
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -360,7 +415,6 @@ const server = http.createServer((req, res) => {
       word-break: break-word;
     }
     .t-daemon { color: #94a3b8; }
-    .t-daemon b { color: #facc15; }
     .t-cyan { color: #38bdf8; }
     .t-green { color: #34d399; }
     .t-cmd { color: #a78bfa; }
@@ -385,7 +439,6 @@ const server = http.createServer((req, res) => {
     }
     .terminal-input-row input::placeholder { color: #64748b; }
 
-    /* Right Resource Cards + Sparklines */
     .stats-col { display: flex; flex-direction: column; gap: 12px; }
     .stat-card {
       background: var(--bg-card);
@@ -442,12 +495,12 @@ const server = http.createServer((req, res) => {
     }
     .copy-addr:hover { border-color: var(--cyan); }
 
-    /* Secondary Tab Panels */
     .panel-box {
       background: var(--bg-card);
       border: 1px solid var(--border);
       border-radius: 10px;
       padding: 18px 20px;
+      overflow-x: auto;
     }
     .panel-title {
       margin: 0 0 14px;
@@ -515,13 +568,15 @@ const server = http.createServer((req, res) => {
       <div class="crumb">/ Servers / <b>hp-bekas-node-01</b></div>
     </div>
     <div class="nav-right">
+      <div class="wm-pill">📘 FB : Tri Wahyudi</div>
       <div class="powered-pill">POWERED BY <b>YuuDev</b></div>
     </div>
   </header>
 
-  <nav class="subnav-wrap" aria-label="Server controls">
+  <nav class="subnav-wrap" aria-label="Server navigation">
     <div class="tablist" role="tablist" aria-label="Server sections">
       <button type="button" role="tab" id="tab-console" aria-selected="true" data-tab="console">▶ Console</button>
+      <button type="button" role="tab" id="tab-processes" aria-selected="false" data-tab="processes">🧩 Processes (PM2)</button>
       <button type="button" role="tab" id="tab-files" aria-selected="false" data-tab="files">📁 Files</button>
       <button type="button" role="tab" id="tab-network" aria-selected="false" data-tab="network">🌐 Network</button>
       <button type="button" role="tab" id="tab-startup" aria-selected="false" data-tab="startup">⚙️ Startup</button>
@@ -533,14 +588,14 @@ const server = http.createServer((req, res) => {
       <div class="server-title">
         <h1>
           <span>hp-bekas-server-01</span>
-          <span class="status-badge"><span class="dot-pulse"></span> <span id="hdrStatus">Running</span></span>
+          <span class="status-badge"><span class="dot-pulse"></span> <span id="hdrStatus">Online</span></span>
         </h1>
-        <div class="server-sub">Termux Container • PM2 Process Manager • ${st.platform} • Node ${st.nodeVersion}</div>
+        <div class="server-sub">Read-Only Live Telemetry • ${st.platform} • Node ${st.nodeVersion} • FB: Tri Wahyudi</div>
       </div>
-      <div class="power-group">
-        <button type="button" class="btn btn-start" id="btnStart">Start</button>
-        <button type="button" class="btn btn-restart" id="btnRestart">Restart</button>
-        <button type="button" class="btn btn-stop" id="btnStop">Health Ping</button>
+      <div class="action-group">
+        <button type="button" class="btn btn-primary" id="btnPing">⚡ Ping Latency</button>
+        <button type="button" class="btn btn-emerald" id="btnRefresh">↻ Refresh Stats</button>
+        <button type="button" class="btn btn-slate" id="btnCopyTop">📋 Copy URL</button>
       </div>
     </div>
 
@@ -551,14 +606,14 @@ const server = http.createServer((req, res) => {
           <div class="terminal-output" id="termOut"></div>
           <form class="terminal-input-row" id="cmdForm">
             <span class="prompt-chev">&gt;_</span>
-            <input type="text" id="cmdInput" placeholder="Ketik perintah (help, status, neofetch, free, uptime, clear)..." autocomplete="off">
+            <input type="text" id="cmdInput" placeholder="Ketik perintah (help, status, pm2, neofetch, free, ping, clear)..." autocomplete="off">
           </form>
         </div>
 
         <aside class="stats-col">
           <div class="stat-card">
             <div class="stat-top">
-              <span class="stat-label">Address</span>
+              <span class="stat-label">Public / Local URL</span>
               <span class="stat-label" id="copyHint">Click to copy</span>
             </div>
             <button type="button" class="copy-addr" id="copyHostBtn">
@@ -605,7 +660,18 @@ const server = http.createServer((req, res) => {
       </div>
     </section>
 
-    <!-- TAB 2: FILES -->
+    <!-- TAB 2: PM2 PROCESSES -->
+    <section role="tabpanel" id="panel-processes" aria-labelledby="tab-processes" hidden>
+      <div class="panel-box">
+        <h2 class="panel-title">🧩 Active Processes (PM2 / Node Runtime)</h2>
+        <table class="ptero-table">
+          <thead><tr><th>Name</th><th>Status</th><th>Mode</th><th>PID</th><th>CPU</th><th>Memory</th><th>Restarts</th></tr></thead>
+          <tbody id="pm2Tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- TAB 3: FILES -->
     <section role="tabpanel" id="panel-files" aria-labelledby="tab-files" hidden>
       <div class="panel-box">
         <h2 class="panel-title">📁 File Manager (/home/hp-bekas-jadi-server)</h2>
@@ -616,7 +682,7 @@ const server = http.createServer((req, res) => {
       </div>
     </section>
 
-    <!-- TAB 3: NETWORK -->
+    <!-- TAB 4: NETWORK -->
     <section role="tabpanel" id="panel-network" aria-labelledby="tab-network" hidden>
       <div class="panel-box">
         <h2 class="panel-title">🌐 Allocations &amp; Network Interfaces</h2>
@@ -628,7 +694,7 @@ const server = http.createServer((req, res) => {
       </div>
     </section>
 
-    <!-- TAB 4: STARTUP -->
+    <!-- TAB 5: STARTUP -->
     <section role="tabpanel" id="panel-startup" aria-labelledby="tab-startup" hidden>
       <div class="panel-box">
         <h2 class="panel-title">⚙️ Startup Command &amp; Termux Keep-Alive</h2>
@@ -636,15 +702,15 @@ const server = http.createServer((req, res) => {
         <div class="code-box">pm2 start app.js --name hp-server &amp;&amp; pm2 save</div>
         <div style="font-size:13px;color:var(--muted)">Anti-Kill Android (Wake Lock + Battery Unrestricted)</div>
         <div class="code-box">termux-wake-lock &amp;&amp; pm2 logs hp-server</div>
-        <div style="font-size:13px;color:var(--muted)">Runtime Environment</div>
-        <div class="code-box">NODE_VERSION=${st.nodeVersion} | PORT=${st.port} | POWERED_BY=YuuDev</div>
+        <div style="font-size:13px;color:var(--muted)">Environment &amp; Credits</div>
+        <div class="code-box">NODE=${st.nodeVersion} | PORT=${st.port} | POWERED_BY=YuuDev | FB=Tri Wahyudi</div>
       </div>
     </section>
   </main>
 
   <footer class="footer">
     <div class="footer-in">
-      <span>⚡ <b>POWERED BY YuuDev</b> — Termux + PM2 + Cloudflare Tunnel (~3 Watt)</span>
+      <span>⚡ <b>POWERED BY YuuDev</b> • 📘 <b>FB : Tri Wahyudi</b> — Termux + PM2 + Cloudflare Tunnel (~3 Watt)</span>
       <span>Node ${st.nodeVersion} • ${st.platform}</span>
     </div>
   </footer>
@@ -662,7 +728,6 @@ const server = http.createServer((req, res) => {
     const hostAddr = document.getElementById("hostAddr");
     hostAddr.textContent = location.host + " (:" + initStats.port + ")";
 
-    // Accessible Tabs
     const tabs = [...document.querySelectorAll('[role="tab"]')];
     const panels = [...document.querySelectorAll('[role="tabpanel"]')];
     tabs.forEach((t) => {
@@ -683,20 +748,16 @@ const server = http.createServer((req, res) => {
 
     function printBootBanner(st) {
       termOut.replaceChildren();
-      appendLine("t-daemon", "[YuuDev Daemon]: Checking server disk space usage, this could take a few seconds...");
-      appendLine("t-daemon", "[YuuDev Daemon]: Updating process configuration files for Termux container...");
-      appendLine("t-daemon", "[YuuDev Daemon]: Ensuring file permissions are set correctly...");
+      appendLine("t-daemon", "[YuuDev Daemon]: Initializing read-only Termux server telemetry...");
       appendLine("t-cyan", "container@yuudev~ pm2 start app.js --name hp-server");
-      appendLine("t-green", "⚡ POWERED BY YuuDev • Listening on 0.0.0.0:" + st.port + " (" + st.platform + ")");
-      appendLine("t-daemon", "Ketik 'help' di bawah untuk melihat command terminal interaktif.");
+      appendLine("t-green", "⚡ POWERED BY YuuDev | 📘 FB : Tri Wahyudi | Listening 0.0.0.0:" + st.port);
+      appendLine("t-daemon", "Ketik 'help' di bawah (help, status, pm2, neofetch, free, ping, clear).");
       lastLogSet = new Set();
       for (const line of [...st.logs].reverse()) {
         lastLogSet.add(line);
         appendLine("t-green", "[HTTP] " + line);
       }
-      for (const c of customCmdLines) {
-        appendLine(c.cls, c.text);
-      }
+      for (const c of customCmdLines) appendLine(c.cls, c.text);
     }
 
     function renderSpark(elId, series, stroke, fill, maxVal) {
@@ -717,6 +778,17 @@ const server = http.createServer((req, res) => {
     }
 
     function populateTables(st) {
+      const pBody = document.getElementById("pm2Tbody");
+      pBody.replaceChildren();
+      for (const p of st.pm2 || []) {
+        const tr = document.createElement("tr");
+        const cells = [p.name, "✅ " + p.status, p.mode, String(p.pid), p.cpu + "%", p.memMB + " MB", String(p.restarts)];
+        for (const val of cells) {
+          const td = document.createElement("td"); td.textContent = val; tr.appendChild(td);
+        }
+        pBody.appendChild(tr);
+      }
+
       const fBody = document.getElementById("filesTbody");
       fBody.replaceChildren();
       for (const f of st.files || []) {
@@ -726,6 +798,7 @@ const server = http.createServer((req, res) => {
         const td3 = document.createElement("td"); td3.textContent = f.modified;
         tr.append(td1, td2, td3); fBody.appendChild(tr);
       }
+
       const nBody = document.getElementById("netTbody");
       nBody.replaceChildren();
       for (const n of st.interfaces || []) {
@@ -744,8 +817,17 @@ const server = http.createServer((req, res) => {
     renderSpark("ramSpark", ramHist, "#10b981", "rgba(16,185,129,0.18)", 100);
     renderSpark("netSpark", netHist, "#a78bfa", "rgba(167,139,250,0.18)", Math.max(10, initStats.totalRequests + 5));
 
-    // Safe local terminal commands
-    document.getElementById("cmdForm").addEventListener("submit", (e) => {
+    async function doPing(fromBtn) {
+      const t0 = performance.now();
+      await pollStats();
+      const ms = Math.max(1, Math.round(performance.now() - t0));
+      const msg = "[YuuDev Ping]: 200 OK (" + ms + " ms) • RAM " + latestStats.ramPct + "% • Uptime " + latestStats.uptimeFormatted;
+      if (fromBtn) customCmdLines.push({ cls: "t-cyan", text: msg });
+      appendLine("t-cyan", msg);
+      return ms;
+    }
+
+    document.getElementById("cmdForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const inp = document.getElementById("cmdInput");
       const raw = inp.value.trim();
@@ -758,36 +840,44 @@ const server = http.createServer((req, res) => {
         customCmdLines.length = 0;
         printBootBanner(latestStats);
       } else if (cmd === "help") {
-        pushOut("t-cyan", "Built-in commands: help, status, neofetch, free, uptime, yuudev, clear");
+        pushOut("t-cyan", "Commands: help, status, pm2, neofetch, free, uptime, ping, clear");
+      } else if (cmd === "ping") {
+        await doPing(true);
+      } else if (cmd === "pm2") {
+        for (const p of latestStats.pm2 || []) {
+          pushOut("t-green", "PM2 [" + p.name + "] status=" + p.status + " pid=" + p.pid + " mem=" + p.memMB + "MB mode=" + p.mode);
+        }
       } else if (cmd === "status" || cmd === "uptime") {
         pushOut("t-green", "Status: " + latestStats.status + " | Uptime: " + latestStats.uptimeFormatted + " | Hits: " + latestStats.totalRequests);
       } else if (cmd === "free" || cmd === "free -m") {
         pushOut("t-green", "Mem: " + latestStats.totalMemMB + "MB total | " + latestStats.usedMemMB + "MB used | " + latestStats.freeMemMB + "MB free (" + latestStats.ramPct + "%)");
       } else if (cmd === "neofetch" || cmd === "yuudev") {
-        pushOut("t-cyan", "⚡ POWERED BY YuuDev | Host: " + latestStats.platform + " | CPU: " + latestStats.cpuModel + " (" + latestStats.cpuCores + " cores) | Node: " + latestStats.nodeVersion);
+        pushOut("t-cyan", "⚡ POWERED BY YuuDev | FB: Tri Wahyudi | Host: " + latestStats.platform + " | CPU: " + latestStats.cpuModel + " (" + latestStats.cpuCores + "c) | Node: " + latestStats.nodeVersion);
       } else {
-        pushOut("t-daemon", "Command '" + raw + "' tidak dikenal. Ketik 'help' untuk daftar perintah.");
+        pushOut("t-daemon", "Command '" + raw + "' tidak dikenal. Ketik 'help'.");
       }
     });
 
-    // Header buttons
-    document.getElementById("btnRestart").addEventListener("click", () => {
-      customCmdLines.length = 0;
-      printBootBanner(latestStats);
-      appendLine("t-cyan", "[YuuDev Daemon]: Soft-reloaded panel stream.");
-    });
-    document.getElementById("btnStart").addEventListener("click", () => {
-      appendLine("t-green", "[YuuDev Daemon]: Server container sudah aktif (Status: Running).");
-    });
-    document.getElementById("btnStop").addEventListener("click", async () => {
+    document.getElementById("btnPing").addEventListener("click", () => doPing(true));
+    document.getElementById("btnRefresh").addEventListener("click", async () => {
       await pollStats();
-      appendLine("t-cyan", "[YuuDev Health]: Pong 200 OK — RAM " + latestStats.ramPct + "% • Uptime " + latestStats.uptimeFormatted);
+      populateTables(latestStats);
+      const msg = "[YuuDev Monitor]: Telemetry & PM2 tables refreshed (" + latestStats.totalRequests + " total hits).";
+      customCmdLines.push({ cls: "t-green", text: msg });
+      appendLine("t-green", msg);
     });
-    document.getElementById("copyHostBtn").addEventListener("click", async () => {
+
+    async function copyUrl() {
       try { await navigator.clipboard.writeText(location.origin); } catch {}
       document.getElementById("copyHint").textContent = "Copied!";
-      setTimeout(() => { document.getElementById("copyHint").textContent = "Click to copy"; }, 1800);
-    });
+      document.getElementById("btnCopyTop").textContent = "✓ URL Copied";
+      setTimeout(() => {
+        document.getElementById("copyHint").textContent = "Click to copy";
+        document.getElementById("btnCopyTop").textContent = "📋 Copy URL";
+      }, 1800);
+    }
+    document.getElementById("copyHostBtn").addEventListener("click", copyUrl);
+    document.getElementById("btnCopyTop").addEventListener("click", copyUrl);
 
     async function pollStats() {
       try {
@@ -806,6 +896,7 @@ const server = http.createServer((req, res) => {
         renderSpark("cpuSpark", cpuHist, "#38bdf8", "rgba(56,189,248,0.18)", 100);
         renderSpark("ramSpark", ramHist, "#10b981", "rgba(16,185,129,0.18)", 100);
         renderSpark("netSpark", netHist, "#a78bfa", "rgba(167,139,250,0.18)", Math.max(10, ...netHist));
+        populateTables(d);
 
         for (const line of [...d.logs].reverse()) {
           if (!lastLogSet.has(line)) {

@@ -19,6 +19,7 @@ pm2 save
 echo ""
 echo "=================================================="
 echo "  ⚡ POWERED BY YuuDev • SERVER AKTIF PORT 3000  "
+echo "  📘 FB : Tri Wahyudi                             "
 echo "=================================================="
 echo "Buka panel lokal: http://localhost:3000"
 echo "Jalankan tunnel HTTPS:"

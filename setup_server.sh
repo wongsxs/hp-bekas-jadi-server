@@ -11,11 +11,15 @@ npm install -g pm2
 echo "Mengaktifkan Termux Wake Lock agar CPU tidak sleep..."
 termux-wake-lock || true
 
-echo "Menjalankan server contoh via PM2..."
+echo "Menjalankan server via PM2..."
+pm2 delete hp-server >/dev/null 2>&1 || true
 pm2 start app.js --name hp-server
 pm2 save
 
 echo ""
-echo "Server aktif di http://localhost:3000"
-echo "Langkah terakhir agar bisa diakses online HTTPS dari luar rumah:"
-echo "  cloudflared tunnel --url http://localhost:3000"
+echo "=================================================="
+echo "  ⚡ POWERED BY YuuDev • SERVER AKTIF PORT 3000  "
+echo "=================================================="
+echo "Buka panel lokal: http://localhost:3000"
+echo "Jalankan tunnel HTTPS:"
+echo "  cloudflared tunnel --protocol http2 --url http://localhost:3000"

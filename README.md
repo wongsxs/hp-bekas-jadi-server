@@ -13,7 +13,8 @@ Gunakan Termux versi terbaru dari [f-droid.org](https://f-droid.org) (bukan Play
 
 ### 2. Jalankan Setup Otomatis
 ```bash
-pkg update -y && pkg install -y git
+pkg update -y && pkg upgrade -y -o Dpkg::Options::="--force-confnew"
+pkg install -y git
 git clone https://github.com/wongsxs/hp-bekas-jadi-server.git
 cd hp-bekas-jadi-server
 chmod +x setup_server.sh

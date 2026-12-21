@@ -2,7 +2,7 @@
 set -e
 
 echo "=== Setup HP Bekas Jadi Server Mini 24 Jam ==="
-pkg update -y && pkg upgrade -y
+pkg update -y && pkg upgrade -y -o Dpkg::Options::="--force-confnew"
 pkg install -y nodejs python git cloudflared termux-api
 
 echo "Menginstall PM2 process manager..."

@@ -26,8 +26,10 @@ function addSysLog(level, msg) {
   console.log(`\x1b[36m[YuuDev | FB = Tri Wahyudi]\x1b[0m [${now}] ${color}${level}\x1b[0m ${msg}`);
 }
 
-// Accurate cross-platform CPU % via tick delta
+// Accurate cross-platform CPU % via tick delta, with real Android/Termux fallback
 let prevCpu = os.cpus().map((c) => c.times);
+let prevProcUsage = process.cpuUsage();
+let prevProcAt = Date.now();
 let latestCpuPct = 0;
 function sampleCpuPct() {
   const cur = os.cpus().map((c) => c.times);
@@ -42,8 +44,27 @@ function sampleCpuPct() {
     totalDiff += Math.max(0, total);
   }
   prevCpu = cur;
-  if (totalDiff <= 0) return latestCpuPct;
-  latestCpuPct = Number((((totalDiff - idleDiff) / totalDiff) * 100).toFixed(1));
+  if (totalDiff > 0) {
+    latestCpuPct = Number((((totalDiff - idleDiff) / totalDiff) * 100).toFixed(1));
+    return latestCpuPct;
+  }
+
+  // Fallback for non-root Android 10–16 where SELinux blocks /proc/stat:
+  // use real PM2 process CPU sum if available, otherwise real Node.js process CPU delta.
+  if (pm2Available && cachedPm2.length > 0) {
+    const sumCpu = cachedPm2.reduce((acc, p) => acc + (Number(p.cpu) || 0), 0);
+    if (sumCpu > 0) {
+      latestCpuPct = Number(Math.min(100, sumCpu).toFixed(1));
+      return latestCpuPct;
+    }
+  }
+  const now = Date.now();
+  const elapsedMs = Math.max(100, now - prevProcAt);
+  const diff = process.cpuUsage(prevProcUsage);
+  prevProcUsage = process.cpuUsage();
+  prevProcAt = now;
+  const usedMs = (diff.user + diff.system) / 1000;
+  latestCpuPct = Number(Math.min(100, (usedMs / elapsedMs) * 100).toFixed(1));
   return latestCpuPct;
 }
 
@@ -115,18 +136,20 @@ function refreshPm2Cache() {
 }
 
 // Device info + Android Termux hardware sensors (non-blocking async cache)
+const IS_ANDROID = os.platform() === "android";
 const deviceCache = {
   model: os.hostname(),
   osLabel: `${os.platform()} (${os.arch()})`,
+  cpuCores: os.cpus().length || 1,
   batteryPct: null,
-  batteryStatus: os.platform() === "android" ? "Checking..." : "AC / Desktop",
+  batteryStatus: IS_ANDROID ? "Checking..." : "AC / Desktop",
   tempC: null,
-  wakeLock: os.platform() === "android" ? "Termux Managed" : "Desktop Active",
+  wakeLock: IS_ANDROID ? "Termux Managed" : "Desktop Active",
   tunnelRunning: false,
 };
 
 function detectAndroidProps() {
-  if (os.platform() !== "android") return;
+  if (!IS_ANDROID) return;
   execFile("getprop", ["ro.product.model"], { timeout: 1500 }, (err, modelOut) => {
     const model = (!err && modelOut.trim()) || os.hostname();
     execFile("getprop", ["ro.build.version.release"], { timeout: 1500 }, (err2, verOut) => {
@@ -134,6 +157,10 @@ function detectAndroidProps() {
       deviceCache.model = model;
       deviceCache.osLabel = rel;
     });
+  });
+  execFile("nproc", [], { timeout: 1500 }, (err, out) => {
+    const n = !err ? parseInt((out || "").trim(), 10) : 0;
+    if (Number.isFinite(n) && n > 0) deviceCache.cpuCores = n;
   });
 }
 
@@ -180,6 +207,11 @@ function refreshHardwareSensors() {
       if (cap !== null) deviceCache.batteryPct = cap;
       const tz = readSysNumber("/sys/class/thermal/thermal_zone0/temp");
       if (tz !== null) deviceCache.tempC = Number((tz > 1000 ? tz / 1000 : tz).toFixed(1));
+      if (cap === null && tz === null) {
+        deviceCache.batteryStatus = "Butuh Termux:API";
+      } else if (deviceCache.batteryStatus === "Checking...") {
+        deviceCache.batteryStatus = "Sensor Sysfs";
+      }
     });
   }
 }
@@ -189,6 +221,8 @@ let prevNetBytes = null;
 let prevNetAt = Date.now();
 let httpRxBytes = 0;
 let httpTxBytes = 0;
+let latestRxBps = 0;
+let latestTxBps = 0;
 let latestRxKBps = 0;
 let latestTxKBps = 0;
 
@@ -214,8 +248,10 @@ function sampleNetworkRate() {
         }
       }
       if (prevNetBytes && (rx > 0 || tx > 0)) {
-        latestRxKBps = Number((Math.max(0, rx - prevNetBytes.rx) / 1024 / dt).toFixed(1));
-        latestTxKBps = Number((Math.max(0, tx - prevNetBytes.tx) / 1024 / dt).toFixed(1));
+        latestRxBps = Math.round(Math.max(0, rx - prevNetBytes.rx) / dt);
+        latestTxBps = Math.round(Math.max(0, tx - prevNetBytes.tx) / dt);
+        latestRxKBps = Number((latestRxBps / 1024).toFixed(1));
+        latestTxKBps = Number((latestTxBps / 1024).toFixed(1));
         prevNetBytes = { rx, tx };
         return;
       }
@@ -225,8 +261,10 @@ function sampleNetworkRate() {
     // Fallback to HTTP traffic below
   }
 
-  latestRxKBps = Number((httpRxBytes / 1024 / dt).toFixed(1));
-  latestTxKBps = Number((httpTxBytes / 1024 / dt).toFixed(1));
+  latestRxBps = Math.round(httpRxBytes / dt);
+  latestTxBps = Math.round(httpTxBytes / dt);
+  latestRxKBps = Number((latestRxBps / 1024).toFixed(1));
+  latestTxKBps = Number((latestTxBps / 1024).toFixed(1));
   httpRxBytes = 0;
   httpTxBytes = 0;
 }
@@ -247,6 +285,9 @@ function recordHistoryTick() {
     ramPct,
     storagePct: storage.pct,
     tempC: deviceCache.tempC,
+    isAndroid: IS_ANDROID,
+    rxBps: latestRxBps,
+    txBps: latestTxBps,
     rxKBps: latestRxKBps,
     txKBps: latestTxKBps,
   });
@@ -293,7 +334,7 @@ function getStatsSnapshot(req) {
   const usedGB = Number(Math.max(0, totalGB - freeGB).toFixed(1));
   const ramPct = totalGB > 0 ? Number(((usedGB / totalGB) * 100).toFixed(1)) : 0;
   const cpus = os.cpus();
-  const cpuCores = cpus.length || 1;
+  const cpuCores = deviceCache.cpuCores || cpus.length || 1;
   const cpuGHz = cpus[0] && cpus[0].speed ? (cpus[0].speed / 1000).toFixed(2) : "2.00";
   const storage = getStorageStats();
   const pm2List = pm2Available
@@ -346,6 +387,9 @@ function getStatsSnapshot(req) {
     internetConnected: getInterfaces().some((i) => !i.internal),
     tunnelActive,
     publicUrl: activeUrl,
+    isAndroid: IS_ANDROID,
+    rxBps: latestRxBps,
+    txBps: latestTxBps,
     rxKBps: latestRxKBps,
     txKBps: latestTxKBps,
     port: PORT,
@@ -878,11 +922,7 @@ const server = http.createServer((req, res) => {
                 <div style="font-weight:700;font-size:13px" id="primaryAppName">hp-server</div>
                 <div style="font-size:11px;color:#4ade80" id="primaryAppState">● online</div>
               </div>
-              <div class="mini-btns">
-                <button class="btn-ic" onclick="pingServer()" title="Ping /api/ping Real-Time">📡</button>
-                <button class="btn-ic" onclick="switchTab('processes')" title="Lihat Semua Proses">🧩</button>
-                <button class="btn-ic" onclick="refreshNow()" title="Refresh Data Sekarang">↻</button>
-              </div>
+              <span style="font-size:11px;color:#94a3b8;font-family:monospace">PM2</span>
             </div>
           </div>
         </div>
@@ -892,7 +932,6 @@ const server = http.createServer((req, res) => {
           <div class="card">
             <div class="card-hd">
               <div class="card-title">☰ Daftar Proses (PM2)</div>
-              <button class="btn-ic" onclick="refreshNow()" title="Refresh PM2">↻</button>
             </div>
             <table>
               <thead><tr><th>App Name</th><th>Status</th><th>Uptime</th><th>CPU</th><th>Mem</th></tr></thead>
@@ -1168,9 +1207,9 @@ const server = http.createServer((req, res) => {
       document.getElementById("topUptime").textContent = d.uptimeFormatted;
       document.getElementById("sideModel").textContent = d.deviceModel;
       document.getElementById("sideOs").textContent = d.deviceOs;
-      const batText = d.batteryPct !== null ? d.batteryPct + "%" : "AC";
+      const batText = d.batteryPct !== null ? d.batteryPct + "%" : (d.isAndroid ? "N/A" : "AC");
       document.getElementById("sideBatTxt").textContent = batText;
-      document.getElementById("sideBatBar").style.width = (d.batteryPct !== null ? d.batteryPct : 100) + "%";
+      document.getElementById("sideBatBar").style.width = (d.batteryPct !== null ? d.batteryPct : (d.isAndroid ? 0 : 100)) + "%";
       document.getElementById("sideTemp").textContent = d.tempC !== null ? d.tempC + " °C" : "N/A";
       document.getElementById("sideChg").textContent = d.batteryStatus;
 
@@ -1182,7 +1221,9 @@ const server = http.createServer((req, res) => {
       document.getElementById("kpiSto").textContent = d.storagePct + "%";
       document.getElementById("kpiStoSub").textContent = d.usedStorageGB + " / " + d.totalStorageGB + " GB";
       document.getElementById("kpiTemp").textContent = d.tempC !== null ? d.tempC + " °C" : "N/A";
-      document.getElementById("kpiTempSub").textContent = d.tempC !== null ? "Thermal OK" : "Desktop / No Sensor";
+      document.getElementById("kpiTempSub").textContent = d.tempC !== null
+        ? "Thermal OK"
+        : (d.isAndroid ? "Butuh Termux:API" : "No Sensor");
 
       const hist = d.history || [];
       buildSparkline("sparkCpu", hist.map((h) => h.cpuPct), "#22c55e", 100);
@@ -1192,14 +1233,19 @@ const server = http.createServer((req, res) => {
       renderMainChart(hist);
 
       // Network & Tunnel
+      const fmtRate = (bps, kbps) => {
+        if (kbps >= 1024) return (kbps / 1024).toFixed(2) + " MB/s";
+        if (kbps >= 1) return kbps + " KB/s";
+        return (bps || 0) + " B/s";
+      };
       document.getElementById("netInternet").innerHTML = d.internetConnected
         ? '<span style="color:#4ade80">● Terhubung</span>'
         : '<span style="color:#f87171">● Offline</span>';
       document.getElementById("netTunnel").innerHTML = d.tunnelActive
         ? '<span style="color:#4ade80">● Aktif</span>'
         : '<span style="color:#fbbf24">● Lokal</span>';
-      document.getElementById("netRx").textContent = d.rxKBps >= 1024 ? (d.rxKBps / 1024).toFixed(2) + " MB/s" : d.rxKBps + " KB/s";
-      document.getElementById("netTx").textContent = d.txKBps >= 1024 ? (d.txKBps / 1024).toFixed(2) + " MB/s" : d.txKBps + " KB/s";
+      document.getElementById("netRx").textContent = fmtRate(d.rxBps, d.rxKBps);
+      document.getElementById("netTx").textContent = fmtRate(d.txBps, d.txKBps);
 
       const liveUrl = window.location.origin;
       document.getElementById("pubUrlBox").textContent = liveUrl;
@@ -1277,7 +1323,7 @@ const server = http.createServer((req, res) => {
       document.getElementById("fullLogs").innerHTML = logsHtml;
 
       // Device Status Card
-      document.getElementById("dsBat").textContent = d.batteryPct !== null ? d.batteryPct + "%" : "AC / Non-Battery";
+      document.getElementById("dsBat").textContent = d.batteryPct !== null ? d.batteryPct + "%" : (d.isAndroid ? "N/A" : "AC / Non-Battery");
       document.getElementById("dsChg").textContent = d.batteryStatus;
       document.getElementById("dsWake").textContent = d.wakeLock;
       document.getElementById("dsTemp").textContent = d.tempC !== null ? d.tempC + " °C" : "N/A";
